@@ -4,7 +4,8 @@ param(
     [int]$ProcessId = 0,
     [ValidateSet("Ask", "CoreOnly", "Everything")]
     [string]$Mode = "Ask",
-    [switch]$Quiet
+    [switch]$Quiet,
+    [switch]$DiagnosticLog
 )
 
 $ErrorActionPreference = "SilentlyContinue"
@@ -12,10 +13,14 @@ $ProgressPreference = "SilentlyContinue"
 $ProgId = "Alekrythae.Nexus.v0"
 $CoreMarker = ".alekrythae-core-root"
 $BundleMarker = ".alekrythae-bundle-root"
-$LogPath = Join-Path $env:TEMP ("Alekrythae_Uninstall_{0}.log" -f (Get-Date -Format "yyyyMMdd_HHmmss"))
+# Creating a diagnostics file is explicitly opt-in. Ordinary uninstall leaves no log of local paths.
+$LogPath = if ($DiagnosticLog) {
+    Join-Path $env:TEMP ("Alekrythae_Uninstall_{0}.log" -f (Get-Date -Format "yyyyMMdd_HHmmss"))
+} else { $null }
 $Failures = New-Object System.Collections.Generic.List[string]
 
 function Write-Log([string]$Text) {
+    if (-not $DiagnosticLog) { return }
     try { Add-Content -LiteralPath $LogPath -Value ("[{0}] {1}" -f (Get-Date), $Text) -Encoding UTF8 } catch {}
 }
 
@@ -241,7 +246,8 @@ if ($Failures.Count -eq 0) {
     Write-Log "Uninstall completed successfully."
 } else {
     $details = ($Failures -join "`n")
-    Show-Message "Kaldırma büyük ölçüde tamamlandı; bazı parçalar temizlenemedi.`n`n$details`n`nGünlük: $LogPath" "Kaldırma Tamamlandı" "OK" "Warning" | Out-Null
+    $logNotice = if ($DiagnosticLog) { "`n`nGünlük: $LogPath" } else { "" }
+    Show-Message "Kaldırma büyük ölçüde tamamlandı; bazı parçalar temizlenemedi.`n`n$details$logNotice" "Kaldırma Tamamlandı" "OK" "Warning" | Out-Null
 }
 
 try { Remove-Item -LiteralPath $PSCommandPath -Force } catch {}

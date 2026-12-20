@@ -19,7 +19,7 @@ Security maintenance targets the **latest verified stable Windows x64 release** 
 | Superseded releases | Generally not maintained; may receive exceptional fixes at maintainer discretion |
 | Modified, unofficial or third-party builds | Outside maintainer support |
 
-**Packaging caveat (source received 2026-10-10):** the incoming source had mismatched version metadata. This updated **v2.1.0 source snapshot** aligns `VERSION`, C# assembly and display metadata, the release script and release notes. It remains **unverified as a runnable Windows release**. Confirm the built executable/file version and publisher provenance before distribution.
+**Current release: v2.2.0 (2026-12-20).** `VERSION`, C# assembly and display metadata, the release script and release notes agree on **2.2.0**; `Verify-ReleaseMetadata.ps1` stops the build when they do not. The Windows x64 ZIP attached to the v2.2.0 GitHub Release was produced by `BUILD_CORE.cmd` from the tagged source after the hygiene, metadata, runtime-policy (6/6) and compatibility (15/15) gates, and its payload was audited before and after packaging. It is published with a SHA-256 digest but **without an Authenticode signature**: verify the digest, and confirm that `Alekrythae Core.exe` reports file version `2.2.0.0` and a product version of the form `2.2.0+<commit>` matching the release tag.
 
 ## Reporting a vulnerability
 
@@ -95,6 +95,16 @@ The following are **source-observed design/implementation details**, not a claim
 
 **Runtime profiles:** WebView2/Chrome browser stores and user databases are private machine state and must not be included in source-control snapshots, diagnostic bundles or release ZIPs.
 
+### v2.2.0 privacy and release hardening
+
+- **Release builds write no diagnostics to disk.** WebView2 console and exception listeners, web logs, bootstrap and crash logs are compiled only into Debug builds (`#if DEBUG`).
+- **Bridge errors do not leak details.** Unexpected exceptions in `CosmicGate.Requests.cs` and `DeveloperBridge.cs` return fixed codes (`operation_failed`, `developer_operation_failed`) instead of exception messages that could contain local paths or user names.
+- **Uninstaller logs are opt-in.** `KALDIR_ALEKRYTHAE_CORE.ps1` writes a diagnostic log only with `-DiagnosticLog`.
+- **Release payload audit.** `tools/Verify-ReleasePayload.ps1` refuses `.git`, `obj`/`bin`, `KozmikData`, WebView2 profiles, logs, symbols, databases, keys, certificates, archives, reparse points and machine-bound strings (user profile paths, private keys, GitHub and AWS tokens) in the compiled package, before and after it is copied out of staging.
+- **No PATH lookup for packaging.** `Build-Core.ps1` runs `%SystemRoot%\System32\tar.exe` by absolute path.
+- **Unity runtime routing is bounded.** The `alek.runtime` header is parsed with limits and never executed; the Player must resolve inside the package with a complete bundle; arguments are passed literally without a shell; WebView2 packages cannot inherit Unity options. Covered by `tests/Core.RuntimeTests` (6/6).
+- **Complete source in the repository.** An unanchored `*.core` ignore rule had hidden `Bridge/`, `Storage/`, `Transfer/`, `Diagnostics/` and `WebView2Prerequisite.cs` from Git; the rule is now root-anchored and those sources are published.
+
 ### v2.1.0 targeted hardening source candidate
 
 The latest source candidate adds explicit ConPTY session revocation when releasing a workspace, opt-in warnings for normal/elevated shells, safer `fs.list` enumeration, SQLite `trusted_schema = OFF` (with read-only `query_only = ON` during import), ZIP path/entry checks, and stricter manifest validation. These are **source changes awaiting Windows build and test execution**, not certified mitigations. The runtime still does not isolate native shell commands in a Windows process sandbox, and directory reparse-point races remain possible. See [the Turkish change and verification notes](docs/SECURITY_HARDENING_v2.1.0_TR.md).
@@ -138,10 +148,10 @@ The following repository controls are supplied with this source package:
 - Do not execute unknown `.alek` files or unknown shell commands; keep Windows Defender and the WebView2 runtime updated.
 - Back up portable `Data/` and `Games/` folders before upgrades, importing archives or uninstalling a runtime.
 - Keep private worlds, profile directories and terminal workspace paths out of bug reports.
-- If a package claims v2.1.0 but its executable does not report v2.1.0 (or does not run), stop and verify provenance, build output and dependencies. Matching metadata alone does not prove a functioning upgrade.
+- If a package claims a version (for example v2.2.0) but its executable does not report that version (or does not run), stop and verify provenance, build output and dependencies. Matching metadata alone does not prove a functioning upgrade.
 
 ## Scope and license
 
-This policy covers Ałek’ryŧhæ Core security communication, not separate promises for every `.alek` Application, Chrome service, Windows component or third-party library. Source availability is governed by [TheDEvorger Universal Proprietary Software License v1.3](LICENSE), not an open-source license. Third-party components retain their respective licenses.
+This policy covers Ałek’ryŧhæ Core security communication, not separate promises for every `.alek` Application, Chrome service, Windows component or third-party library. Source availability is governed by [TheDEvorger Universal Proprietary Software License v1.3](LICENSE.md), not an open-source license. Third-party components retain their respective licenses.
 
 _Last documentation revision: 2026-10-10. Update release-support statements only after an actual Windows build and maintainer sign-off._

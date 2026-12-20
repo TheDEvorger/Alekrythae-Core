@@ -16,20 +16,65 @@ A native C#/.NET 10 Windows host for portable applications, persistent worlds an
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-5229AA?style=for-the-badge&logo=dotnet&logoColor=white)](#system-requirements)
 [![WebView2](https://img.shields.io/badge/HOST-WebView2-087FB3?style=for-the-badge&logo=microsoftedge&logoColor=white)](#-runtime-model)
 [![SQLite](https://img.shields.io/badge/STORAGE-SQLite-114A70?style=for-the-badge&logo=sqlite&logoColor=white)](#-portable-data-layer)
-[![Version](https://img.shields.io/badge/VERSION-v2.1.0-5A3EA7?style=for-the-badge)](#release-identity-and-current-status)
-[![Verification](https://img.shields.io/badge/WINDOWS_TESTS-15%2F15-187A60?style=for-the-badge)](#validated-on-windows)
-[![License](https://img.shields.io/badge/LICENSE-PROPRIETARY-282442?style=for-the-badge)](LICENSE)
+[![Version](https://img.shields.io/badge/VERSION-v2.2.0-5A3EA7?style=for-the-badge)](#release-identity-and-current-status)
+[![Runtime policy](https://img.shields.io/badge/RUNTIME_POLICY-6%2F6-187A60?style=for-the-badge)](#validated-on-windows)
+[![Compatibility](https://img.shields.io/badge/COMPATIBILITY-15%2F15-187A60?style=for-the-badge)](#validated-on-windows)
+[![ViodCera native](https://img.shields.io/badge/VIODCERA_NATIVE-28%2F28-187A60?style=for-the-badge)](#validated-on-windows)
+[![License](https://img.shields.io/badge/LICENSE-PROPRIETARY-282442?style=for-the-badge)](LICENSE.md)
 
 **One Core** · **Many `.alek` applications** · **One deliberate native boundary**
 
-[What changed in v2.1.0](#from-v200-to-v210) · [Get source & build](#source-first-download-and-build) · [Architecture](#architecture-at-a-glance) · [Capabilities](#capability-gallery) · [Security](SECURITY.md) · [License](LICENSE)
+<a href="https://github.com/TheDEvorger/Alekrythae-Core/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87%20Download-Core%20v2.2.0%20%C2%B7%20Windows%20x64-5A3EA7?style=for-the-badge&labelColor=1B1530" alt="Download Ałek’ryŧhæ Core v2.2.0 for Windows x64" /></a>
+
+[What's new in v2.2.0](#whats-new-in-v220) · [Download or build](#download-or-build) · [Architecture](#architecture-at-a-glance) · [Capabilities](#capability-gallery) · [Security](SECURITY.md) · [License](LICENSE.md)
 
 </div>
 
 > [!NOTE]
-> **v2.1.0 has now been built and launched on a real Windows 10 system.** On 15 October 2026, maintainer-provided PowerShell output showed **15/15 compatibility cases passing**, a successful **Windows x64 self-contained publish**, and creation of the local build ZIP. The maintainer also confirmed that `.alek` applications launch with the resulting Core. These are concrete smoke-test and regression results, **not** a guarantee of zero vulnerabilities, a universal clean-machine certification or an independent security audit.
->
-> **Source-first distribution:** the canonical download is this GitHub repository (**Code → Download ZIP**). A source archive is **not** an installer or a ready-to-run EXE. Run `BUILD_CORE.cmd` on Windows to produce your local application files. No separate GitHub Release asset is required for this workflow.
+> **v2.2.0 is built, tested and released as a ready Windows x64 package.** On 20 December 2026 this exact source passed the source-hygiene and version gates, **6/6 runtime policy groups**, **15/15 compatibility cases**, a self-contained Windows x64 publish and the release payload audit (294 files, no blocked paths). The **ViodCera v0.0.5** application then passed **28/28 native checks** against the published Core on an isolated Windows desktop. These are concrete regression results on one Windows 10 machine, **not** an independent security audit, a clean-machine certification or a code signature.
+
+---
+
+## What's new in v2.2.0
+
+<div align="center">
+
+**🧭 Two runtimes · 🌙 ViodCera v0.0.5 bridge · 🔒 Private by default · 📦 Complete, audited source**
+
+</div>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+#### 🧭 One Core, two runtimes
+Ordinary `.alek` files keep the WebView2 host. A package that declares `alek.runtime = unity` now starts **its own Unity Player** before any browser startup. The header is read with a bounded parser and never executed; the Player must sit inside the package with a complete bundle; arguments stay literal, without a shell. See [runtime architecture and verification](docs/DUAL_RUNTIME_TR.md).
+
+</td>
+<td width="50%" valign="top">
+
+#### 🌙 ViodCera v0.0.5 native bridge
+`ViodCeraBridge.cs` now carries every native fix of [ViodCera v0.0.5](https://github.com/TheDEvorger/Alekrythae-ViodCera): pixel-exact OCR popups at any DPI, dragging that never steals focus from the game below, **⌖** realign, OCR that keeps paragraphs, read-aloud with a voice of the text's own language, HTTP/2 translation requests, and a corrected 64-bit `INPUT` size that makes **Ctrl + Q** work in every app.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+#### 🔒 Release builds keep nothing private
+Release builds no longer write web console output, crash traces or bootstrap logs to disk, and bridge failures return fixed error codes such as `operation_failed` instead of exception text that could carry local paths. Debug builds keep the detail for development.
+
+</td>
+<td valign="top">
+
+#### 📦 The repository now builds as published
+An unanchored `*.core` ignore rule had hidden new files under `src/Alekrythae.Core`, so `Bridge/`, `Storage/`, `Transfer/`, `Diagnostics/` and `WebView2Prerequisite.cs` never reached GitHub. They are all here now. `Verify-ReleasePayload.ps1` audits the compiled package before and after the ZIP is made, and the build calls Windows `tar.exe` by absolute path.
+
+</td>
+</tr>
+</table>
+
+Fullscreen windows also restore themselves after activation, visibility or minimize changes, through a small testable `FullscreenPolicy`. Every change is listed in [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
 ---
 
@@ -38,7 +83,7 @@ A native C#/.NET 10 Windows host for portable applications, persistent worlds an
 
 <div align="center">
 <table>
-<tr><th align="left">Dimension</th><th align="left">Previous v2.0.0 source</th><th align="left">Current v2.1.0 source</th></tr>
+<tr><th align="left">Dimension</th><th align="left">Previous v2.0.0 source</th><th align="left">v2.1.0 source</th></tr>
 <tr><td>Startup confidence</td><td>The maintainer encountered a launch failure with the earlier distributed build</td><td>Build, 15 compatibility tests and an actual <code>.alek</code> launch have been reported successful</td></tr>
 <tr><td>Developer setup</td><td>Manual environment assumptions in the build script</td><td>Detect or provision .NET 10 SDK; check WebView2 prerequisite</td></tr>
 <tr><td>Native layout</td><td>Several large host/storage classes</td><td>Bridge/, Storage/, Diagnostics/ and Transfer/ responsibilities factored into dedicated modules</td></tr>
@@ -66,21 +111,39 @@ The older build's failure was observed in the maintainer's workflow. We should n
 
 ---
 
-## Source-first download and build
+## Download or build
 
 <div align="center">
 
-**No installer hunt. No need to locate an outdated release ZIP.**
+**Two honest paths to the same Core.**
 
-**GitHub repository → Code → Download ZIP → Extract → BUILD_CORE.cmd → Open `.alek`**
+| ⬇️ **Ready package** | 🔨 **Build it yourself** |
+|:--|:--|
+| [Latest release](https://github.com/TheDEvorger/Alekrythae-Core/releases/latest) → `Alekrythae-Core-v2.2.0-Windows-x64.zip` → verify SHA-256 → extract → run the EXE once | **Code → Download ZIP** (or `git clone`) → extract → `BUILD_CORE.cmd` → `release/` |
+| No .NET SDK needed: the package is self-contained | Needs the .NET 10 SDK, which the script provisions when missing |
 
 </div>
+
+### Option A · Ready Windows x64 package
+
+| Step | Action | What happens |
+|:--|:--|:--|
+| 01 · Get | Download `Alekrythae-Core-v2.2.0-Windows-x64.zip` and its `.sha256` from the [latest release](https://github.com/TheDEvorger/Alekrythae-Core/releases/latest) | A self-contained Windows x64 build of this exact source |
+| 02 · Verify | `Get-FileHash .\Alekrythae-Core-v2.2.0-Windows-x64.zip -Algorithm SHA256` | Compare with the `.sha256` file and the digest in the release notes |
+| 03 · Extract | Unzip into a **new**, writable folder | Keep the EXE next to its runtime files and `Ensure-WebView2.ps1` |
+| 04 · Register | Run `Alekrythae Core.exe` **once without arguments** | Registers `.alek` files for your Windows user and exits; no window is expected |
+| 05 · Open | Double-click a trusted `.alek` file | Core hosts it in WebView2, or starts its Unity Player when the package declares one |
+
+> [!WARNING]
+> The package is **not code-signed**, so Windows SmartScreen may warn before the first run. Check the SHA-256 digest first, and open only `.alek` applications you trust: they run JavaScript with Core's native services.
+
+### Option B · Build from source
 
 | Step | Action | What happens |
 |:--|:--|:--|
 | 01 · Get | Choose **Code → Download ZIP** on the [repository homepage](https://github.com/TheDEvorger/Alekrythae-Core) | Receive the current source snapshot from the selected branch |
 | 02 · Extract | Unzip into a new, writable directory | Keep tools, tests, resources and C# sources together |
-| 03 · Build | Double-click `BUILD_CORE.cmd` or run it from a terminal | Prerequisite checks, dependency restore, compatibility tests and Windows x64 publish |
+| 03 · Build | Double-click `BUILD_CORE.cmd` or run it from a terminal | Hygiene and version gates, prerequisite checks, runtime and compatibility tests, Windows x64 publish, payload audit |
 | 04 · Find | Open the newly generated `release/` directory | Local executable folder, ZIP and SHA-256 file |
 | 05 · Open | Register Core with its EXE (no arguments), then open a trusted `.alek`, or pass the `.alek` path directly | Core hosts the application through WebView2 |
 
@@ -92,18 +155,32 @@ The older build's failure was observed in the maintainer's workflow. We should n
 explorer .\release
 ```
 
-> [!TIP]
-> [!CAUTION]
-> GitHub may still display the **historical v2.0.0 Release** as "Latest" until a newer Release is formally published. This source-first project does **not** use that older download as the v2.1.0 installation path. For the current v2.1.0 source, use **Code → Download ZIP** from the updated main branch.
-
 > Running `Alekrythae Core.exe` **without** a `.alek` argument performs file-association registration and exits. It is **not** a missing launcher window. To open an application directly, provide its actual path to the EXE, or use the registered `.alek` file association.
 
 > [!IMPORTANT]
-> `release/` here is a **local build-output directory**, not a requirement to publish a GitHub Release. Source downloads need .NET SDK to compile, even though the **resulting published application** is self-contained for .NET. WebView2 remains a separate dependency. The scripts check installed prerequisites and are designed to provision missing ones; the "already installed" paths were exercised in the reported Windows run. First-time download/install and restrictive enterprise environments still merit separate testing.
+> Source downloads need the .NET SDK to compile, even though the **resulting published application** is self-contained for .NET. WebView2 remains a separate dependency. The scripts check installed prerequisites and are designed to provision missing ones; the "already installed" paths were exercised in the Windows runs. First-time download/install and restrictive enterprise environments still merit separate testing.
 
 ---
 
 ## Validated on Windows
+
+### v2.2.0 · 20 December 2026
+
+<div align="center">
+<table>
+<tr><td align="center" width="25%"><strong>6/6</strong><br/><sub>Runtime policy groups</sub></td><td align="center" width="25%"><strong>15/15</strong><br/><sub>Compatibility cases</sub></td><td align="center" width="25%"><strong>28/28</strong><br/><sub>ViodCera native checks</sub></td><td align="center" width="25%"><strong>294 files</strong><br/><sub>Release payload audit, 0 blocked</sub></td></tr>
+</table>
+</div>
+
+| Evidence | Observed outcome | Scope |
+|:--|:--|:--|
+| Hygiene and version gates | Source hygiene clean; `VERSION=2.2.0` matches assembly, display and package names | Script's detection rules |
+| Runtime policy (`Core.RuntimeTests`) | `6/6` groups: legacy WebView2 routing, bounded Unity metadata, package-contained Players, literal arguments, no option inheritance, distinct package roots | Routing policy, not a Unity engine test |
+| Compatibility (`Core.Compatibility`) | `PASS 15/15` | Same suite as v2.1.0, run against this source |
+| Publish and payload | Self-contained `win-x64` publish; 294-file payload audited before and after packaging | No user data, profiles, logs, keys or symbols in the ZIP |
+| ViodCera v0.0.5 against the published Core | `28/28` on an isolated Windows desktop at 125 % DPI | Popup geometry, non-activating drag, Esc, Windows OCR layout, `INPUT` size |
+
+### v2.1.0 · 15 October 2026
 
 The following snapshot is based on the **maintainer's reported console output**, not a certification by an independent test laboratory.
 
@@ -188,7 +265,7 @@ The point of Core is not to transform every application into a monolithic native
 flowchart LR
     A["🌌 .alek Application<br/>JavaScript · UI · Assets · Experience"]
     B["🔷 WebView2 + Bridge<br/>explicit requests"]
-    C["⚙️ Core v2.1.0<br/>WPF · C# · Windows"]
+    C["⚙️ Core v2.2.0<br/>WPF · C# · Windows"]
     D[("🗃️ Portable SQLite<br/>Data / Games")]
     E["📁 Root-scoped files"]
     F["🎞️ User-approved media"]
@@ -271,6 +348,7 @@ The engineering notes provide historical context. The current maintainer separat
 | `R8` / `R9` | Navigation / startup corrections | Historical fix notes retained |
 | Storage/lifecycle improvements | Updated internal service architecture | Present in submitted source |
 | `v2.1.0` | Aligned source version, project, display and build metadata | **Aligned; Windows publish and manual `.alek` launch reported successful** |
+| `v2.2.0` | Dual runtime routing, ViodCera v0.0.5 bridge, private-by-default Release builds, complete source tree | **Current. Built, 6/6 + 15/15 tests, payload audit, 28/28 ViodCera native checks; published as a Windows x64 release** |
 
 The version identity is now aligned throughout the sources. A real Windows 10 compatibility run, self-contained publish and manual `.alek` launch **have since succeeded**. This evidence does **not** establish complete clean-machine support, independence of security review or universal stability.
 
@@ -352,9 +430,11 @@ For reporting, triage, maintained versions, release safeguards and a fuller thre
 
 ## Release identity and current status
 
-**What changed:** the submitted `v2.1.0` source initially contained a mixture of version identifiers. The version metadata, display identity and build naming were aligned to **v2.1.0**. The source subsequently gained targeted ConPTY, file, SQLite and archive-validation hardening, automatic prerequisite checks and a PowerShell 5.1 encoding fix.
+**Current release: v2.2.0 (20 December 2026).** Dual runtime routing, the ViodCera v0.0.5 native bridge, private-by-default Release builds and the complete source tree. Built from this repository with `BUILD_CORE.cmd`; 6/6 runtime policy groups and 15/15 compatibility cases passed, the 294-file payload audit found nothing blocked, and ViodCera v0.0.5 passed 28/28 native checks against the published EXE. The Windows x64 ZIP and its SHA-256 digest are attached to the [v2.2.0 release](https://github.com/TheDEvorger/Alekrythae-Core/releases/tag/v2.2.0).
 
-**What is demonstrated:** the maintainer later obtained a successful Windows 10 x64 publish, `PASS 15/15` compatibility tests and confirmed that `.alek` applications actually opened. In this repository-first distribution model, users build the source locally rather than relying on a separate GitHub Release asset.
+**v2.1.0 history:** the submitted `v2.1.0` source initially contained a mixture of version identifiers. The version metadata, display identity and build naming were aligned to **v2.1.0**. The source subsequently gained targeted ConPTY, file, SQLite and archive-validation hardening, automatic prerequisite checks and a PowerShell 5.1 encoding fix.
+
+**What is demonstrated:** the maintainer later obtained a successful Windows 10 x64 publish, `PASS 15/15` compatibility tests and confirmed that `.alek` applications actually opened. Since v2.2.0 a ready Windows x64 package is also attached to each GitHub Release; building from source remains fully supported.
 
 **What remains open:** independent security assessment, exhaustive malicious-input testing, first-install verification on a WebView2-free clean machine, third-party systems validation and signed binary provenance. See the [maintainer checklist](docs/SECURITY_CHECKLIST.md).
 
@@ -467,7 +547,7 @@ flowchart TB
     ALEK["🌌 .alek application<br/>UI · JS · Assets · App Logic"]
     HOST["🪟 WebView2 Application Host"]
     BRIDGE["🔌 Controlled Core Message Bridge"]
-    CORE["⚙️ Ałek’ryŧhæ Core v2.1.0"]
+    CORE["⚙️ Ałek’ryŧhæ Core v2.2.0"]
 
     FS["🧱 Filesystem<br/>fs.*"]
     DB["💾 Portable SQLite<br/>db.* · data.*"]
@@ -949,7 +1029,7 @@ Google Chrome is optional and is only needed by applications that use this exter
 
 # 🌙 ViodCera Runtime Support
 
-The v2.1.0 source line includes the native bridge required by **Alekrythae-ViodCera.alek**.
+Core v2.2.0 includes the **ViodCera v0.0.5** native bridge required by **[Alekrythae-ViodCera.alek](https://github.com/TheDEvorger/Alekrythae-ViodCera)**. ViodCera itself is a single, readable `.alek` file; translation, read-aloud, global shortcuts, text capture and OCR are native services here, in `ViodCeraBridge.cs`.
 
 The bridge is activated only for the ViodCera application identity/file name so ordinary `.alek` applications keep their normal behavior.
 
@@ -1170,7 +1250,7 @@ Ałek’ryŧhæ Core is designed as common infrastructure beneath multiple `.ale
 
 ```mermaid
 flowchart TD
-    CORE["🌌 Ałek’ryŧhæ Core<br/>v2.1.0"]
+    CORE["🌌 Ałek’ryŧhæ Core<br/>v2.2.0"]
 
     JOA["🗺️ Meggy JOA<br/>persistent adventure workspace"]
     VIOD["🔤 ViodCera<br/>translation + OCR overlay"]
@@ -1193,7 +1273,7 @@ That is the point.
 
 # 🧪 JOA Runtime Target
 
-The v2.1.0 source line documents Core integration for:
+The v2.2.0 source line documents Core integration for:
 
 > **Ałek’ryŧhæ · Meggy JOA v1.0.0**
 
@@ -1258,9 +1338,9 @@ The build script checks .NET 10 SDK and Microsoft-signed WebView2 Runtime prereq
 
 ```text
 release/
-├── Alekrythae-Core-v2.1.0-Windows-x64/
-├── Alekrythae-Core-v2.1.0-Windows-x64.zip
-└── Alekrythae-Core-v2.1.0-Windows-x64.zip.sha256
+├── Alekrythae-Core-v2.2.0-Windows-x64/
+├── Alekrythae-Core-v2.2.0-Windows-x64.zip
+└── Alekrythae-Core-v2.2.0-Windows-x64.zip.sha256
 ```
 
 If the folder name is already taken the script appends a unique suffix. **This output is only produced by a successful Windows build**, not by opening the provided source ZIP.
@@ -1315,12 +1395,15 @@ Alekrythae-Core/
 │   │   └── dependency-review.yml
 │   └── dependabot.yml
 ├── docs/
+│   ├── DUAL_RUNTIME_TR.md
 │   ├── RELEASE_HANDOFF_TR.md
 │   ├── REPOSITORY_HYGIENE.md
 │   └── SECURITY_CHECKLIST.md
 ├── src/Alekrythae.Core/
 │   ├── Program.cs                 launch, associations, registration
 │   ├── CosmicGate.cs              WPF + WebView2 host and lifecycle
+│   ├── CosmicGate.Fullscreen.cs   fullscreen lifecycle (FullscreenPolicy.cs)
+│   ├── Runtime/                   alek.runtime routing and Unity Player sessions
 │   ├── Bridge/                    message parsing, client.js, work queue
 │   ├── Storage/                   sandbox, SQLite, atomic writes, stores
 │   ├── Transfer/                  user file picker adapter
@@ -1335,20 +1418,23 @@ Alekrythae-Core/
 │   └── Resources/                 canonical Alekrythae artwork/icons
 ├── tests/
 │   ├── Core.Compatibility/        executable compatibility test runner
+│   ├── Core.RuntimeTests/         runtime routing policy tests
+│   ├── Core.RuntimeIntegrationTests/ production startup on a private desktop
 │   ├── Core.DesktopTests/         opt-in native desktop harness
 │   └── *.js, *.cjs                bridge, scene and other probes
 ├── tools/
 │   ├── Build-Core.ps1
 │   ├── Test-NativeCore.ps1
 │   ├── Verify-SourceHygiene.ps1
-│   └── Verify-ReleaseMetadata.ps1
+│   ├── Verify-ReleaseMetadata.ps1
+│   └── Verify-ReleasePayload.ps1
 ├── BUILD_CORE.cmd
 ├── BUILD_CORE_PERF.cmd
 ├── ENGINEERING_NOTES_TR.md
 ├── RELEASE_NOTES.md
 ├── README.md
 ├── SECURITY.md
-├── LICENSE
+├── LICENSE.md
 ├── VERSION
 └── .gitignore
 ```
@@ -1386,21 +1472,21 @@ User state does not.
 
 # 🧬 Versioning
 
-Ałek’ryŧhæ Core uses **one public version identity**. `VERSION`, C# project metadata, Windows display labels and local build output must agree. A GitHub tag is optional for a source-first distribution; if a maintainer creates one, it should use the same version.
+Ałek’ryŧhæ Core uses **one public version identity**. `VERSION`, C# project metadata, Windows display labels and local build output must agree. Each GitHub Release uses the same version as its tag (`v2.2.0`) and attaches the Windows x64 ZIP built from that tag, with its SHA-256 digest.
 
 ```text
-Release version : v2.1.0
-Assembly label  : 2.1.0
-Package name    : Alekrythae-Core-v2.1.0-Windows-x64
+Release version : v2.2.0
+Assembly label  : 2.2.0
+Package name    : Alekrythae-Core-v2.2.0-Windows-x64
 ```
 
 Version identifiers follow `vMAJOR.MINOR.PATCH`. Internal engineering notes are historical documents, **not part of the public application name**. The current version has been built and smoke tested on Windows; users downloading new commits should still test their own compiled result.
 
 ---
 
-# 🏁 v2.1.0 · verified source-build baseline
+# 🏁 v2.2.0 · two runtimes, one verified host
 
-This repository declares **v2.1.0** as its source and binary build identity. The maintainer's current Windows 10 build and `.alek` launch have succeeded; individual builds from the source still depend on their local environment and should be verified.
+This repository declares **v2.2.0** as its source and binary build identity. It is built, tested and published as a ready Windows x64 package; individual builds from the source still depend on their local environment and should be verified.
 
 It brings the established Core architecture together as the native foundation for the modern `.alek` ecosystem.
 
@@ -1421,12 +1507,14 @@ It brings the established Core architecture together as the native foundation fo
 - runtime power-management behavior
 - native lifecycle APIs
 
-### v2.1.0 source ecosystem support
+### v2.2.0 ecosystem support
 
 - **Ałek’ryŧhæ · Meggy JOA v1.0.0** target runtime
 - **ViodCera** native hotkey/OCR/window bridge
 - R9 regression and compatibility coverage described in the engineering notes
-- `v2.1.0` identity with successful maintainer Windows 10 compilation, 15/15 compatibility tests and `.alek` smoke launch
+- **Dual runtime**: WebView2 by default, a package's own Unity Player through `alek.runtime = unity`
+- **ViodCera v0.0.5** native bridge, checked with 28/28 native tests against the published Core
+- `v2.2.0` identity with 6/6 runtime policy groups, 15/15 compatibility tests and an audited release payload
 
 ---
 
@@ -1488,11 +1576,11 @@ For anyone evaluating this project:
 | Question | Answer |
 |---|---|
 | Is the source publicly readable? | Yes, on this repository. |
-| Is it OSI-approved open source? | **No.** The repository uses the separate proprietary [TheDEvorger UPSL v1.3](LICENSE). |
+| Is it OSI-approved open source? | **No.** The repository uses the separate proprietary [TheDEvorger UPSL v1.3](LICENSE.md). |
 | Do the Windows compatibility tests pass? | The maintainer reported **15/15** on Windows 10 for this source baseline. |
 | Is the generated EXE code signed? | No signed-binary guarantee is offered here. |
 | Does a successful hygiene scan certify zero vulnerabilities? | No; it checks specified source hygiene rules only. |
-| Must users fetch a GitHub Release to build? | No; **Code → Download ZIP** is the documented source-first path. |
+| Must users fetch a GitHub Release to build? | No. The release ZIP is a ready build; to build yourself use **Code → Download ZIP** and `BUILD_CORE.cmd`. |
 | Is the developer terminal a secure OS sandbox? | No; it remains a privileged native capability. |
 | Is a first-time clean-machine installation fully verified? | Not yet. |
 
@@ -1561,7 +1649,7 @@ The Core filesystem bridge is designed around the active `.alek` root rather tha
 <details>
 <summary><strong>What version should I use when reporting an issue?</strong></summary>
 
-Use `v2.1.0` and the GitHub commit hash for precise diagnostics. Internal historical engineering reports do not change the public version.
+Use `v2.2.0` and the GitHub commit hash for precise diagnostics. The EXE reports both in its product version (for example `2.2.0+<commit>`). Internal historical engineering reports do not change the public version.
 
 </details>
 
@@ -1590,7 +1678,7 @@ Its architecture points toward an ecosystem where specialized applications can s
 ```text
                          🌌
                  Ałek’ryŧhæ Core
-                      v2.1.0
+                      v2.2.0
                          │
           ┌──────────────┼──────────────┐
           │              │              │
@@ -1625,7 +1713,7 @@ The native boundary remains something they can build upon.
 
 <br>
 
-`v2.1.0` · `.NET 10` · `WPF` · `WebView2` · `SQLite` · `Windows x64`
+`v2.2.0` · `.NET 10` · `WPF` · `WebView2` · `Unity runtime` · `SQLite` · `Windows x64`
 
 <br>
 
@@ -1643,4 +1731,5 @@ Use, modification, redistribution, and commercial exploitation are subject to au
 **Licensing & Legal:**  
 thedevorger.alekrythae.dev@gmail.com  
 
-Full terms: [LICENSE](LICENSE) (TheDEvorger UPSL v1.3).
+Full terms: [LICENSE](LICENSE.md) (TheDEvorger UPSL v1.3).
+

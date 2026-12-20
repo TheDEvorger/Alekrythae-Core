@@ -11,15 +11,37 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $errors = [System.Collections.Generic.List[string]]::new()
 $warnings = [System.Collections.Generic.List[string]]::new()
 
-$hasGit = (& git -C $root rev-parse --is-inside-work-tree 2>$null) -eq 'true'
+# Source ZIPs have no .git and may be built on PCs without Git on PATH.
+$gitCommand = Get-Command git -ErrorAction SilentlyContinue
+$hasGit = $false
+if ($gitCommand -and (Test-Path -LiteralPath (Join-Path $root '.git'))) {
+    $inWorktree = & git -C $root rev-parse --is-inside-work-tree 2>$null
+    $hasGit = ($LASTEXITCODE -eq 0 -and $inWorktree -eq 'true')
+}
 if ($hasGit) {
     $paths = @(& git -C $root ls-files --cached --others --exclude-standard)
 } else {
-    $warnings.Add('No Git worktree detected: scanning visible source files; .gitignore exclusions cannot be fully validated.')
-    $paths = @(Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName) })
+    $warnings.Add('No local Git worktree: scanning source while excluding known generated build directories.')
+    $baseLength = $root.TrimEnd('\','/').Length + 1
+    $generated = @('release','artifacts','dist','publish','test-output','TestResults','bin','obj','.git')
+    $pending = [System.Collections.Generic.Stack[string]]::new()
+    $found = [System.Collections.Generic.List[string]]::new()
+    $pending.Push($root)
+    while ($pending.Count -gt 0) {
+        foreach ($item in Get-ChildItem -LiteralPath $pending.Pop() -Force) {
+            if ($item.PSIsContainer) {
+                # Prune before traversing: disposable tests can contain Windows long paths.
+                if ($item.Name -notin $generated -and
+                    ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    $pending.Push($item.FullName)
+                }
+            } else { $found.Add($item.FullName.Substring($baseLength)) }
+        }
+    }
+    $paths = $found.ToArray()
 }
 $paths = @($paths | Sort-Object -Unique)
-$unsafePath = '(?i)(^|[/\\])(?:\.env(?:\..+)?|KozmikData|EBWebView|WebView2Data|WebView2Profile|CrashLogs|BrowserProfile|node_modules|obj|bin|TestResults|test-output|\.vs|\.idea|\.git)([/\\]|$)|(?i)\.(?:pfx|p12|pem|key|kdbx|dmp|mdmp|hdmp|sqlite|sqlite3|db-wal|db-shm|alekdata)$'
+$unsafePath = '(?i)(^|[/\\])(?:\.env(?:\..+)?|KozmikData|EBWebView|WebView2Data|WebView2Profile|CrashLogs|BrowserProfile|node_modules|obj|bin|TestResults|test-output|\.vs|\.idea|\.git)([/\\]|$)|(?i)\.(?:pfx|p12|pem|key|kdbx|dmp|mdmp|hdmp|sqlite|sqlite3|db-wal|db-shm|alekdata|core)$'
 $patterns = @(
     @{ Name = 'PEM PRIVATE KEY'; Pattern = '-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----' },
     @{ Name = 'GitHub classic token'; Pattern = 'gh[pousr]_[A-Za-z0-9_]{30,}' },

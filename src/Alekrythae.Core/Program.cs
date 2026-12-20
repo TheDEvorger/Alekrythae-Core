@@ -19,8 +19,8 @@ namespace AlekrythaeCore
         private static Application? _app;
         private const string Extension = ".alek";
         private const string ProgId = "Alekrythae.Nexus.v0";
-        internal const string DisplayName = "Ałek’ryŧhæ Core v2.1.0";
-        internal const string DisplayVersion = "2.1.0";
+        internal const string DisplayName = "Ałek’ryŧhæ Core v2.2.0";
+        internal const string DisplayVersion = "2.2.0";
         // 'in ikinci açılış AI yaşam döngüsü eski Core tepside açık
         // olsa bile güncel süreçte çalışmalıdır. Ayrı pipe/mutex eski Core'a
         // yanlışlıkla yönlendirme yapılmasını engeller.
@@ -37,6 +37,8 @@ namespace AlekrythaeCore
         [STAThread]
         public static void Main(string[] args)
         {
+            if (Runtime.UnityRuntimeEntry.TryRun(args)) return;
+
             // R9: Bir önceki Core sert biçimde sonlandıysa named mutex "abandoned"
             // durumda kalabilir. WaitOne bu durumda kilidi aslında yeni sürece verir,
             // fakat aynı anda AbandonedMutexException fırlatır. R6 bu exception'ı
@@ -91,10 +93,12 @@ namespace AlekrythaeCore
 
                 void WriteCrash(string msg)
                 {
+#if DEBUG
                     foreach (var p in new[] { crashPath1, crashPath2 })
                     {
                         try { File.AppendAllText(p, msg); return; } catch { }
                     }
+#endif
                 }
 
                 AppDomain.CurrentDomain.UnhandledException += (s, ue) =>
@@ -166,6 +170,7 @@ namespace AlekrythaeCore
 
         private static void WriteBootstrapCrash(string message, Exception? ex = null)
         {
+#if DEBUG
             try
             {
                 string path = Path.Combine(
@@ -181,6 +186,7 @@ namespace AlekrythaeCore
             {
                 // Başlangıç logu bile yazılamıyorsa Core yine de çalışmayı denesin.
             }
+#endif
         }
 
         private static void OpenFromArgument(string filePath)
@@ -540,6 +546,8 @@ namespace AlekrythaeCore
                     throw new FileNotFoundException(".alek dosyası bulunamadı.", fullPath);
                 }
 
+                if (Runtime.UnityRuntimeEntry.TryOpenInBackground(fullPath)) return;
+
                 if (_activeDimensions.TryGetValue(fullPath, out CosmicGate? existing))
                 {
                     if (existing.IsViodCeraApp)
@@ -579,7 +587,9 @@ namespace AlekrythaeCore
             }
             catch (Exception ex)
             {
+#if DEBUG
                 try { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "alekrythae_crash.log"), $"[{DateTime.Now}] SpawnEmulator HATA:\n{ex}\n"); } catch { }
+#endif
                 ShowOpenError(ex);
                 ShutdownIfNoDimensions();
             }

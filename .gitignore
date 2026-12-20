@@ -76,6 +76,7 @@ project.lock.json
 project.fragment.lock.json
 
 # 03  Diagnostics, logs, crash traces and dumps
+# Only root-level .core dump files: unanchored *.core also hides Alekrythae.Core source folders.
 *.log
 *.log.*
 *.trace
@@ -83,7 +84,9 @@ project.fragment.lock.json
 *.dmp
 *.mdmp
 *.hdmp
-*.core
+/*.core
+**/core.[0-9]*
+**/core.dump
 *.stackdump
 *.crash
 *.crashlog

@@ -131,7 +131,11 @@ namespace AlekrythaeCore
             }
             catch (Exception ex)
             {
+#if DEBUG
                 result = new { ok = false, error = ex.Message };
+#else
+                result = new { ok = false, error = "developer_operation_failed" };
+#endif
                 return true;
             }
         }

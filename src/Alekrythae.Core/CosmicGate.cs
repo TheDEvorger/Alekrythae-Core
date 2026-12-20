@@ -202,7 +202,7 @@ namespace AlekrythaeCore
             mainGrid.Children.Add(titleBar);
             ApplyTitleBarWorkingSpaceMode();
             this.Content = mainGrid;
-            this.SourceInitialized += (s, e) => { if (_startFullscreen) ApplyWindowedFullscreen(); };
+            AttachFullscreenLifecycle();
 
             this.Loaded += async (s, e) => {
                 try
@@ -281,7 +281,9 @@ namespace AlekrythaeCore
                     // console/exception dinleyicilerini bağla. DevTools arayüzü yine kapalıdır.
                     // Böylece bir .alek bootstrap sırasında siyah ekranda kalırsa gerçek
                     // JavaScript exception'ı alekrythae_webview.log içine düşer.
+#if DEBUG
                     await EnableWebDiagnosticsAsync();
+#endif
                     if (_isClosing) return;
                     // ========================================
 
@@ -542,7 +544,11 @@ namespace AlekrythaeCore
 
         private void AppendWebLog(string message)
         {
+#if DEBUG
             _webLog.Write(message);
+#endif
+            // Release builds must not persist user messages, JavaScript console output,
+            // local file paths, or exception details. Diagnostics are opt-in debug only.
         }
 
         private async Task EnableWebDiagnosticsAsync()
@@ -642,54 +648,6 @@ namespace AlekrythaeCore
         private void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
         {
             AppendWebLog($"webview process failed: {e.ProcessFailedKind}");
-        }
-
-        private void ToggleWindowedFullscreen()
-        {
-            if (_isWindowedFullscreen)
-                RestoreWindow();
-            else
-                ApplyWindowedFullscreen();
-        }
-
-        private void ApplyWindowedFullscreen()
-        {
-            if (!_isWindowedFullscreen)
-            {
-                _restoreBounds = new Rect(Left, Top, Width, Height);
-            }
-
-            WindowState = WindowState.Normal;
-            ResizeMode = ResizeMode.NoResize;
-
-            IntPtr handle = new WindowInteropHelper(this).Handle;
-            // F11 gerçek tam ekran olsun: görev çubuğu dahil tüm monitör alanını kapla.
-            // Title bar WPF katmanı olarak yerinde kalır; sadece pencere sınırı büyür.
-            var area = Forms.Screen.FromHandle(handle).Bounds;
-            var source = PresentationSource.FromVisual(this);
-            Matrix fromDevice = source?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
-            System.Windows.Point topLeft = fromDevice.Transform(new System.Windows.Point(area.Left, area.Top));
-            System.Windows.Point bottomRight = fromDevice.Transform(new System.Windows.Point(area.Right, area.Bottom));
-
-            Left = topLeft.X;
-            Top = topLeft.Y;
-            Width = bottomRight.X - topLeft.X;
-            Height = bottomRight.Y - topLeft.Y;
-            _isWindowedFullscreen = true;
-        }
-
-        private void RestoreWindow()
-        {
-            WindowState = WindowState.Normal;
-            ResizeMode = ResizeMode.NoResize;
-            if (_restoreBounds.Width > 0 && _restoreBounds.Height > 0)
-            {
-                Left = _restoreBounds.Left;
-                Top = _restoreBounds.Top;
-                Width = _restoreBounds.Width;
-                Height = _restoreBounds.Height;
-            }
-            _isWindowedFullscreen = false;
         }
 
         private static bool IsViodCeraApplication(string jsPath)

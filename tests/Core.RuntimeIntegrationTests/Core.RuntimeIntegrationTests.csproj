@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Core.DesktopTests/NativeDesktop.cs" Link="Isolation/NativeDesktop.cs" />
+    <Compile Include="../Core.DesktopTests/IsolatedProcess.cs" Link="Isolation/IsolatedProcess.cs" />
+    <Compile Include="../Core.DesktopTests/ProcessNative.cs" Link="Isolation/ProcessNative.cs" />
+    <Compile Include="../Core.DesktopTests/WindowNative.cs" Link="Isolation/WindowNative.cs" />
+    <None Update="webview-probe.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

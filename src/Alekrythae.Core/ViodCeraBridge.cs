@@ -30,8 +30,10 @@ namespace AlekrythaeCore
         private const int HTCAPTION = 0x0002;
         private const uint MOD_ALT = 0x0001;
         private const uint MOD_CONTROL = 0x0002;
+        private const uint MOD_NOREPEAT = 0x4000;
         private const int HOTKEY_SELECTION = 0xA701;
         private const int HOTKEY_OCR = 0xA702;
+        private const int HOTKEY_ESCAPE = 0xA703;
 
         private const int GWL_EXSTYLE = -20;
         private const long WS_EX_NOACTIVATE = 0x08000000L;
@@ -40,7 +42,7 @@ namespace AlekrythaeCore
         private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_SHOWWINDOW = 0x0040;
-        private const int SW_SHOWNOACTIVATE = 4;
+        private const int SM_SWAPBUTTON = 23;
         private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
@@ -54,6 +56,17 @@ namespace AlekrythaeCore
         private bool _allowClose;
         private bool _popupVisible;
         private int _popupSequence;
+        private int _flowSequence;
+        private bool _ocrInProgress;
+        private bool _selectionHotkeyRegistered;
+        private bool _ocrHotkeyRegistered;
+        private ViodCeraSelectionOverlay? _selectionOverlay;
+        private Rectangle _popupBounds;
+        private object? _popupPayload;
+        private EventHandler? _popupDragFrame;
+        // Physical primary-button state and cursor position (screen pixels); tests replace it.
+        private Func<(bool Down, int X, int Y)> _pointerState = ReadPointerState;
+        private WindowState _mainWindowState;
         private Rect _mainBounds;
         private bool _resizable;
         private bool _rememberBounds;
@@ -112,29 +125,17 @@ namespace AlekrythaeCore
 
         public void ShowMainWindow()
         {
+            RestoreMainWindowNoActivate();
             if (_disposed) return;
-            SetNoActivate(false);
-            ApplyResizeChrome(_resizable);
-            if (_mainBounds.Width > 0 && _mainBounds.Height > 0)
-            {
-                _host.WindowState = WindowState.Normal;
-                _host.Left = _mainBounds.Left;
-                _host.Top = _mainBounds.Top;
-                _host.Width = _mainBounds.Width;
-                _host.Height = _mainBounds.Height;
-            }
-            _host.Show();
             _host.Activate();
             _host.Focus();
-            _popupVisible = false;
-            _ = EmitNativeEventAsync(new { type = "main" });
         }
 
         public void HideHost()
         {
             if (_disposed) return;
             RememberMainBoundsIfMain();
-            _popupVisible = false;
+            UnregisterHotKey(_hostHwnd, HOTKEY_ESCAPE);
             try { _host.Hide(); } catch { }
         }
 
@@ -144,11 +145,23 @@ namespace AlekrythaeCore
             {
                 case "viodcera.configure":
                     ApplyConfiguration(payload);
-                    _sendResponse(requestId, new { ok = true });
+                    // Retry here so closing a conflicting app frees the shortcut without a restart.
+                    RegisterGlobalHotkeys();
+                    _sendResponse(requestId, new
+                    {
+                        ok = true,
+                        popupGeometryVersion = 1,
+                        popupDrag = true,
+                        hotkeys = new { selection = _selectionHotkeyRegistered, ocr = _ocrHotkeyRegistered }
+                    });
                     return true;
 
                 case "viodcera.translate":
                     _ = HandleTranslateApiAsync(requestId, payload);
+                    return true;
+
+                case "viodcera.speech":
+                    _ = HandleSpeechApiAsync(requestId, payload);
                     return true;
 
                 case "viodcera.ocr.begin":
@@ -157,7 +170,12 @@ namespace AlekrythaeCore
                     return true;
 
                 case "viodcera.window.main":
-                    ShowMainWindow();
+                    if (_popupVisible && payload.ValueKind == JsonValueKind.Object &&
+                        payload.TryGetProperty("onlyIfMain", out var onlyMain) && onlyMain.ValueKind == JsonValueKind.True)
+                    {
+                        if (_popupPayload != null) _ = EmitNativeEventAsync(_popupPayload);
+                    }
+                    else ShowMainWindow();
                     _sendResponse(requestId, new { ok = true });
                     return true;
 
@@ -182,6 +200,11 @@ namespace AlekrythaeCore
                     _sendResponse(requestId, new { ok = true });
                     return true;
 
+                case "viodcera.popup.realign":
+                    if (_popupVisible) ApplyPopupBounds(_popupBounds);
+                    _sendResponse(requestId, new { ok = _popupVisible });
+                    return true;
+
                 case "viodcera.quit":
                     _allowClose = true;
                     _sendResponse(requestId, new { ok = true, closing = true });
@@ -203,9 +226,24 @@ namespace AlekrythaeCore
 
             _source = HwndSource.FromHwnd(_hostHwnd);
             _source?.AddHook(WndProc);
+            RegisterGlobalHotkeys();
+        }
 
-            RegisterHotKey(_hostHwnd, HOTKEY_SELECTION, MOD_CONTROL, (uint)KeyInterop.VirtualKeyFromKey(Key.Q));
-            RegisterHotKey(_hostHwnd, HOTKEY_OCR, MOD_ALT, (uint)KeyInterop.VirtualKeyFromKey(Key.Q));
+        private void RegisterGlobalHotkeys()
+        {
+            if (_disposed || _hostHwnd == IntPtr.Zero) return;
+            uint q = (uint)KeyInterop.VirtualKeyFromKey(Key.Q);
+            // NOREPEAT: holding the keys must not start a burst of Ctrl+C injections.
+            if (!_selectionHotkeyRegistered)
+            {
+                _selectionHotkeyRegistered = RegisterHotKey(_hostHwnd, HOTKEY_SELECTION, MOD_CONTROL | MOD_NOREPEAT, q);
+                if (!_selectionHotkeyRegistered) _log("ViodCera: Ctrl+Q is registered by another application (" + Marshal.GetLastWin32Error() + ").");
+            }
+            if (!_ocrHotkeyRegistered)
+            {
+                _ocrHotkeyRegistered = RegisterHotKey(_hostHwnd, HOTKEY_OCR, MOD_ALT | MOD_NOREPEAT, q);
+                if (!_ocrHotkeyRegistered) _log("ViodCera: Alt+Q is registered by another application (" + Marshal.GetLastWin32Error() + ").");
+            }
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -232,6 +270,11 @@ namespace AlekrythaeCore
             {
                 handled = true;
                 _ = BeginOcrFlowAsync();
+            }
+            else if (id == HOTKEY_ESCAPE && _popupVisible)
+            {
+                handled = true;
+                RestoreMainWindowNoActivate();
             }
 
             return IntPtr.Zero;
@@ -275,8 +318,10 @@ namespace AlekrythaeCore
         {
             if (_disposed) return;
 
-            _host.MinWidth = _minWidth;
-            _host.MinHeight = _minHeight;
+            // WPF enforces these in WM_GETMINMAXINFO, even for SetWindowPos.
+            // Main-window limits must never enlarge an OCR region or status popup.
+            _host.MinWidth = _popupVisible ? 1 : _minWidth;
+            _host.MinHeight = _popupVisible ? 1 : _minHeight;
 
             ApplyResizeChrome(_resizable && !_popupVisible);
 
@@ -320,23 +365,82 @@ namespace AlekrythaeCore
 
         private void BeginWindowDrag()
         {
-            if (_disposed || _popupVisible) return;
-            if (_host.WindowState == WindowState.Maximized)
-                _host.WindowState = WindowState.Normal;
-
+            if (_disposed) return;
             if (_hostHwnd == IntPtr.Zero)
                 _hostHwnd = new WindowInteropHelper(_host).Handle;
             if (_hostHwnd == IntPtr.Zero) return;
+            if (_popupVisible)
+            {
+                BeginPopupDrag();
+                return;
+            }
+
+            if (_host.WindowState == WindowState.Maximized)
+                _host.WindowState = WindowState.Normal;
 
             try
             {
+                if (!_pointerState().Down) return;
+                SetNoActivate(false);
                 ReleaseCapture();
-                SendMessage(_hostHwnd, WM_NCLBUTTONDOWN, new IntPtr(HTCAPTION), IntPtr.Zero);
+                GetCursorPos(out POINT cursor);
+                var position = new IntPtr((cursor.Y << 16) | (cursor.X & 0xffff));
+                SendMessage(_hostHwnd, WM_NCLBUTTONDOWN, new IntPtr(HTCAPTION), position);
             }
             catch (Exception ex)
             {
                 _log("ViodCera drag: " + ex.Message);
             }
+            finally
+            {
+                if (_popupVisible) SetNoActivate(true);
+            }
+        }
+
+        // The popup follows the pointer once per rendered frame until the button is released.
+        // The system move loop (WM_NCLBUTTONDOWN) had to activate the popup, which took focus
+        // from the game or video below and switched WebView2's memory mode, and it handled
+        // every mouse message with a window move, so WebView2 content stuttered.
+        private void BeginPopupDrag()
+        {
+            EndPopupDrag();
+            var (down, startX, startY) = _pointerState();
+            if (!down || !GetWindowRect(_hostHwnd, out RECT start)) return;
+            int offsetX = startX - start.Left, offsetY = startY - start.Top;
+            int lastLeft = start.Left, lastTop = start.Top;
+            int sequence = _popupSequence;
+            EventHandler? frame = null;
+            frame = (_, _) =>
+            {
+                if (frame != _popupDragFrame) return;
+                if (_disposed || !_popupVisible || sequence != _popupSequence) { EndPopupDrag(); return; }
+                var (stillDown, x, y) = _pointerState();
+                int left = x - offsetX, top = y - offsetY;
+                if (left != lastLeft || top != lastTop)
+                {
+                    SetWindowPos(_hostHwnd, IntPtr.Zero, left, top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    lastLeft = left;
+                    lastTop = top;
+                }
+                if (!stillDown) EndPopupDrag();
+            };
+            _popupDragFrame = frame;
+            CompositionTarget.Rendering += frame;
+        }
+
+        private void EndPopupDrag()
+        {
+            if (_popupDragFrame == null) return;
+            CompositionTarget.Rendering -= _popupDragFrame;
+            _popupDragFrame = null;
+        }
+
+        private static (bool Down, int X, int Y) ReadPointerState()
+        {
+            // GetAsyncKeyState reads physical buttons: with swapped buttons the primary one is VK_RBUTTON.
+            int button = GetSystemMetrics(SM_SWAPBUTTON) != 0 ? 0x02 : 0x01;
+            GetCursorPos(out POINT cursor);
+            return ((GetAsyncKeyState(button) & 0x8000) != 0, cursor.X, cursor.Y);
         }
 
         private void ToggleMaximize()
@@ -460,9 +564,12 @@ namespace AlekrythaeCore
 
         private async Task TranslateCurrentSelectionAsync(IntPtr targetWindow)
         {
+            if (_ocrInProgress) return;
+            int flow = ++_flowSequence;
             try
             {
                 string text = await CaptureSelectedTextAsync(targetWindow);
+                if (_disposed || flow != _flowSequence) return;
                 if (string.IsNullOrWhiteSpace(text))
                 {
                     await ShowStatusPopupAsync("No text selected.");
@@ -470,23 +577,29 @@ namespace AlekrythaeCore
                 }
 
                 TranslationResult result = await TranslateWithCurrentModeAsync(text);
+                if (_disposed || flow != _flowSequence) return;
                 Rectangle bounds = GetSelectionPopupBounds();
                 await ShowTranslationPopupAsync(bounds, text, result.Text, result.DetectedSource, result.TargetLanguage, "selection");
             }
             catch (Exception ex)
             {
                 _log("ViodCera selection flow: " + ex);
-                await ShowStatusPopupAsync("Translation could not be completed.");
+                if (!_disposed && flow == _flowSequence) await ShowStatusPopupAsync("Translation could not be completed.");
             }
         }
 
         private async Task BeginOcrFlowAsync()
         {
+            if (_ocrInProgress || _disposed) return;
+            _ocrInProgress = true;
+            int flow = ++_flowSequence;
             try
             {
                 HideHost();
-                var overlay = new ViodCeraSelectionOverlay();
+                var overlay = _selectionOverlay = new ViodCeraSelectionOverlay();
                 Rectangle? selected = await overlay.SelectAsync();
+                _selectionOverlay = null;
+                if (_disposed || flow != _flowSequence) return;
                 if (selected == null || selected.Value.Width < 2 || selected.Value.Height < 2)
                 {
                     RestoreMainWindowNoActivate();
@@ -495,6 +608,7 @@ namespace AlekrythaeCore
 
                 Rectangle region = selected.Value;
                 string text = await RecognizeRegionAsync(region);
+                if (_disposed || flow != _flowSequence) return;
                 if (string.IsNullOrWhiteSpace(text))
                 {
                     await ShowTranslationPopupAsync(region, "", "No text detected in this area.", "", "", "ocr");
@@ -502,12 +616,18 @@ namespace AlekrythaeCore
                 }
 
                 TranslationResult result = await TranslateWithCurrentModeAsync(text);
+                if (_disposed || flow != _flowSequence) return;
                 await ShowTranslationPopupAsync(region, text, result.Text, result.DetectedSource, result.TargetLanguage, "ocr");
             }
             catch (Exception ex)
             {
                 _log("ViodCera OCR flow: " + ex);
-                await ShowStatusPopupAsync("OCR could not be completed.");
+                if (!_disposed && flow == _flowSequence) await ShowStatusPopupAsync("OCR could not be completed.");
+            }
+            finally
+            {
+                _selectionOverlay = null;
+                _ocrInProgress = false;
             }
         }
 
@@ -546,7 +666,11 @@ namespace AlekrythaeCore
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 uint before = GetClipboardSequenceNumber();
-                SendCtrlC();
+                if (!SendCtrlC())
+                {
+                    _log("ViodCera: SendInput rejected Ctrl+C (" + Marshal.GetLastWin32Error() + ").");
+                    return string.Empty;
+                }
 
                 // Chromium/Office gibi uygulamalar clipboard'u asenkron güncelleyebilir.
                 // Sabit 90 ms yerine gerçek clipboard değişimini bekle.
@@ -571,20 +695,8 @@ namespace AlekrythaeCore
                     }
                 }
 
-                // Bazı uygulamalarda clipboard sequence bildirimi gecikebilir.
-                // Son bir doğrudan metin okuması yap; bu yalnız Ctrl+C denemesinden sonra
-                // çalıştığı için normal akışın yerini almaz.
-                try
-                {
-                    if (System.Windows.Forms.Clipboard.ContainsText())
-                    {
-                        string captured = System.Windows.Forms.Clipboard.GetText();
-                        if (!string.IsNullOrWhiteSpace(captured))
-                            return captured.Trim();
-                    }
-                }
-                catch { }
-
+                // An unchanged clipboard means nothing was copied: never translate older
+                // clipboard text as if it were the current selection.
                 await Task.Delay(60);
             }
 
@@ -603,48 +715,107 @@ namespace AlekrythaeCore
                     bmp.Save(tempPath, ImageFormat.Png);
                 }
 
-                StorageFile file = await StorageFile.GetFileFromPathAsync(tempPath);
-                using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read);
-                BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
-                using SoftwareBitmap softwareBitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
-
-                var preferredCodes = _autoMode
-                    ? new[] { _autoA, _autoB }
-                    : new[] { _sourceLanguage };
-
-                var candidates = new List<string>();
-                foreach (string code in preferredCodes.Distinct(StringComparer.OrdinalIgnoreCase))
-                {
-                    if (string.IsNullOrWhiteSpace(code) || code == "auto") continue;
-                    try
-                    {
-                        OcrEngine? engine = OcrEngine.TryCreateFromLanguage(new Language(ToBcp47(code)));
-                        if (engine == null) continue;
-                        OcrResult result = await engine.RecognizeAsync(softwareBitmap);
-                        if (!string.IsNullOrWhiteSpace(result.Text)) candidates.Add(result.Text.Trim());
-                    }
-                    catch { }
-                }
-
-                if (candidates.Count == 0)
-                {
-                    OcrEngine? fallback = OcrEngine.TryCreateFromUserProfileLanguages();
-                    if (fallback != null)
-                    {
-                        OcrResult result = await fallback.RecognizeAsync(softwareBitmap);
-                        if (!string.IsNullOrWhiteSpace(result.Text)) candidates.Add(result.Text.Trim());
-                    }
-                }
-
-                return candidates
-                    .OrderByDescending(ScoreOcrText)
-                    .FirstOrDefault() ?? string.Empty;
+                return await RecognizeImageFileAsync(tempPath);
             }
             finally
             {
                 try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
             }
         }
+
+        private async Task<string> RecognizeImageFileAsync(string imagePath)
+        {
+            StorageFile file = await StorageFile.GetFileFromPathAsync(imagePath);
+            using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read);
+            BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
+            using SoftwareBitmap softwareBitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+
+            var preferredCodes = _autoMode
+                ? new[] { _autoA, _autoB }
+                : new[] { _sourceLanguage };
+
+            var candidates = new List<string>();
+            foreach (string code in preferredCodes.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(code) || code == "auto") continue;
+                try
+                {
+                    OcrEngine? engine = OcrEngine.TryCreateFromLanguage(new Language(ToBcp47(code)));
+                    if (engine == null) continue;
+                    OcrResult result = await engine.RecognizeAsync(softwareBitmap);
+                    string text = ComposeOcrText(result);
+                    if (!string.IsNullOrWhiteSpace(text)) candidates.Add(text);
+                }
+                catch { }
+            }
+
+            if (candidates.Count == 0)
+            {
+                OcrEngine? fallback = OcrEngine.TryCreateFromUserProfileLanguages();
+                if (fallback != null)
+                {
+                    OcrResult result = await fallback.RecognizeAsync(softwareBitmap);
+                    string text = ComposeOcrText(result);
+                    if (!string.IsNullOrWhiteSpace(text)) candidates.Add(text);
+                }
+            }
+
+            return candidates
+                .OrderByDescending(ScoreOcrText)
+                .FirstOrDefault() ?? string.Empty;
+        }
+
+        // OcrResult.Text puts every line of the region on a single line, so the
+        // translation lost the layout of the original. Rebuild it from line geometry.
+        private static string ComposeOcrText(OcrResult result)
+        {
+            var lines = new List<(string Text, double Top, double Bottom)>();
+            foreach (OcrLine line in result.Lines)
+            {
+                if (line.Words.Count == 0) continue;
+                lines.Add((line.Text,
+                    line.Words.Min(word => word.BoundingRect.Y),
+                    line.Words.Max(word => word.BoundingRect.Y + word.BoundingRect.Height)));
+            }
+            return ComposeOcrLines(lines);
+        }
+
+        // Lines of one paragraph are joined so the provider translates whole sentences and
+        // the popup rewraps them at its own width. A blank-line gap, a list item or a jump
+        // back up (another column) starts a new line, as in the original text.
+        private static string ComposeOcrLines(IReadOnlyList<(string Text, double Top, double Bottom)> lines)
+        {
+            var kept = lines.Where(line => !string.IsNullOrWhiteSpace(line.Text)).ToList();
+            if (kept.Count == 0) return string.Empty;
+            double[] heights = kept.Select(line => line.Bottom - line.Top).OrderBy(height => height).ToArray();
+            double lineHeight = Math.Max(1, heights[heights.Length / 2]);
+            var gaps = new List<double>();
+            for (int i = 1; i < kept.Count; i++) gaps.Add(kept[i].Top - kept[i - 1].Bottom);
+            // Ordinary leading is the smallest gap; a paragraph gap is clearly larger.
+            double smallestGap = gaps.Count > 1 ? Math.Max(0, gaps.Min()) : 0;
+            double paragraphGap = Math.Max(lineHeight * 0.9, smallestGap * 1.6);
+
+            var text = new StringBuilder(kept[0].Text.Trim());
+            for (int i = 1; i < kept.Count; i++)
+            {
+                string next = kept[i].Text.Trim();
+                double gap = gaps[i - 1];
+                if (gap > paragraphGap || gap < -lineHeight * 0.5 || StartsListItem(next))
+                    text.Append('\n');
+                else if (text.Length > 1 && text[^1] == '-' && char.IsLetter(text[^2]) && char.IsLower(next[0]))
+                    text.Length--; // A word hyphenated at the end of the line.
+                else if (!(IsCjk(text[^1]) && IsCjk(next[0])))
+                    text.Append(' ');
+                text.Append(next);
+            }
+            return text.ToString();
+        }
+
+        private static bool StartsListItem(string line) =>
+            System.Text.RegularExpressions.Regex.IsMatch(line, @"^(?:[•·▪◦‣*–—-]\s|\d{1,2}[.)]\s)");
+
+        private static bool IsCjk(char c) =>
+            (c >= '぀' && c <= 'ヿ') || (c >= '㐀' && c <= '鿿') || (c >= '豈' && c <= '﫿') || (c >= '＀' && c <= '￯');
 
         private async Task<TranslationResult> TranslateWithCurrentModeAsync(string text)
         {
@@ -664,19 +835,17 @@ namespace AlekrythaeCore
             source = string.IsNullOrWhiteSpace(source) ? "auto" : source;
             target = string.IsNullOrWhiteSpace(target) ? "en" : target;
 
-            // Google'ın istemci anahtarı gerektirmeyen web çeviri uç noktası query
-            // parametreleriyle çalışır. v0.0.1 bunları POST body'ye koyduğu için
-            // bazı makinelerde 400/boş sonuç dönüyordu. Aynı sağlayıcıyı koruyup
-            // doğru GET biçimine geçiriyoruz.
+            // client/dt/sl/tl must stay in the query: v0.0.1 sent them in the body and
+            // got 400/empty results. Only the text goes in the form body, because long
+            // OCR or pasted text exceeds the provider's URL limit (HTTP 400 with GET).
             string url = "https://translate.googleapis.com/translate_a/single" +
                          "?client=gtx" +
                          "&dt=t" +
                          "&sl=" + Uri.EscapeDataString(source) +
-                         "&tl=" + Uri.EscapeDataString(target) +
-                         "&q=" + Uri.EscapeDataString(text);
+                         "&tl=" + Uri.EscapeDataString(target);
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ViodCera/0.0.3");
+            using HttpRequestMessage request = ProviderRequest(HttpMethod.Post, url);
+            request.Content = new StringContent("q=" + Uri.EscapeDataString(text), Encoding.UTF8, "application/x-www-form-urlencoded");
             request.Headers.Accept.ParseAdd("application/json,text/plain,*/*");
 
             using HttpResponseMessage response = await Http.SendAsync(request);
@@ -706,24 +875,116 @@ namespace AlekrythaeCore
             return new TranslationResult(sb.ToString().Trim(), detected, target);
         }
 
+        // HTTP/2: the provider answers HttpClient's default HTTP/1.1 requests with
+        // 429 "unusual traffic" on every call, while it serves the same request over h2.
+        // A new HttpRequestMessage is HTTP/1.1 whatever HttpClient.DefaultRequestVersion says.
+        private static HttpRequestMessage ProviderRequest(HttpMethod method, string url)
+        {
+            var request = new HttpRequestMessage(method, url)
+            {
+                Version = System.Net.HttpVersion.Version20,
+                VersionPolicy = HttpVersionPolicy.RequestVersionOrLower
+            };
+            request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ViodCera/0.0.5");
+            return request;
+        }
+
+        // The provider reads at most this many characters (UTF-16) per request; more is HTTP 400.
+        private const int SpeechTextLimit = 200;
+
+        // Windows often has voices for its display language only (a Single Language edition
+        // has one), and WebView2 then reads every language with that voice. Core fetches the
+        // voice of the text's own language instead. The .alek sends the text in parts of at
+        // most SpeechTextLimit characters, split at sentence ends.
+        private async Task HandleSpeechApiAsync(string requestId, JsonElement payload)
+        {
+            try
+            {
+                string text = ReadString(payload, "text").Trim();
+                string language = NormalizeLanguageCode(ReadString(payload, "language"), "auto");
+                if (text.Length == 0 || text.Length > SpeechTextLimit || !IsLanguageCode(language))
+                {
+                    _sendResponse(requestId, new { ok = false, error = "invalid_speech_request" });
+                    return;
+                }
+
+                // Text whose language is not known yet, such as source text before its translation.
+                if (language == "auto")
+                {
+                    TranslationResult detected = await TranslateAsync(text, "auto", "en").ConfigureAwait(true);
+                    language = NormalizeLanguageCode(detected.DetectedSource, "auto");
+                    if (language == "auto" || !IsLanguageCode(language))
+                        throw new InvalidOperationException("The provider did not detect the language to speak.");
+                }
+
+                byte[]? audio = await SynthesizeSpeechAsync(text, language).ConfigureAwait(true);
+                if (audio == null)
+                {
+                    _sendResponse(requestId, new { ok = false, error = "speech_unsupported", language });
+                    return;
+                }
+                _sendResponse(requestId, new { ok = true, audio = Convert.ToBase64String(audio), language });
+            }
+            catch (Exception ex)
+            {
+                _log("ViodCera speech API: " + ex.Message);
+                _sendResponse(requestId, new { ok = false, error = "speech_failed" });
+            }
+        }
+
+        // Returns null when the provider has no voice for the language.
+        private static async Task<byte[]?> SynthesizeSpeechAsync(string text, string language)
+        {
+            string url = "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx" +
+                         "&tl=" + Uri.EscapeDataString(ToProviderLanguage(language)) +
+                         "&q=" + Uri.EscapeDataString(text);
+            using HttpRequestMessage request = ProviderRequest(HttpMethod.Get, url);
+            request.Headers.Accept.ParseAdd("audio/mpeg,*/*");
+
+            using HttpResponseMessage response = await Http.SendAsync(request);
+            // The text is within the limit, so 400 means no voice for this language (e.g. fa).
+            if (response.StatusCode == System.Net.HttpStatusCode.BadRequest) return null;
+            response.EnsureSuccessStatusCode();
+            byte[] audio = await response.Content.ReadAsByteArrayAsync();
+            if (response.Content.Headers.ContentType?.MediaType != "audio/mpeg" || audio.Length == 0)
+                throw new InvalidOperationException("Speech provider returned no audio.");
+            return audio;
+        }
+
+        private static string ReadString(JsonElement payload, string name) =>
+            payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString() ?? string.Empty
+                : string.Empty;
+
+        private static bool IsLanguageCode(string code) =>
+            code == "auto" || System.Text.RegularExpressions.Regex.IsMatch(code, "^[a-z]{2,3}(-[a-z0-9]{2,4})?$");
+
+        // The provider writes regions in upper case: zh-CN, zh-TW.
+        private static string ToProviderLanguage(string code)
+        {
+            int dash = code.IndexOf('-');
+            return dash < 0 ? code : code[..dash] + code[dash..].ToUpperInvariant();
+        }
+
         private async Task ShowTranslationPopupAsync(Rectangle bounds, string sourceText, string translatedText, string detectedSource, string targetLanguage, string origin)
         {
             if (_disposed) return;
 
             RememberMainBoundsIfMain();
+            if (!_popupVisible) _mainWindowState = _host.WindowState;
+            _boundsSaveTimer.Stop();
             SetNoActivate(true);
             _popupVisible = true;
+            _host.MinWidth = 1;
+            _host.MinHeight = 1;
+            _host.WindowState = WindowState.Normal;
             ApplyResizeChrome(false);
-            _popupSequence++;
-
-            if (_host.Visibility != Visibility.Visible)
-                _host.Show();
-
-            ShowWindow(_hostHwnd, SW_SHOWNOACTIVATE);
-            SetWindowPos(_hostHwnd, HWND_TOPMOST, bounds.Left, bounds.Top, Math.Max(1, bounds.Width), Math.Max(1, bounds.Height), SWP_NOACTIVATE | SWP_SHOWWINDOW);
-
-            await Task.Delay(30);
-            await EmitNativeEventAsync(new
+            int sequence = ++_popupSequence;
+            _popupBounds = bounds;
+            RegisterHotKey(_hostHwnd, HOTKEY_ESCAPE, 0, 0x1B);
+            // Render the popup before revealing a hidden host: never flash the main UI
+            // at the selected region, and never mix WPF DIPs with screen pixels.
+            var popup = new
             {
                 type = "popup",
                 origin,
@@ -731,8 +992,29 @@ namespace AlekrythaeCore
                 translatedText,
                 detectedSource,
                 targetLanguage,
-                fontSize = _fontSize
-            });
+                fontSize = _fontSize,
+                popupId = sequence,
+                bounds = new { x = bounds.X, y = bounds.Y, width = bounds.Width, height = bounds.Height }
+            };
+            _popupPayload = popup;
+            await EmitNativeEventAsync(popup);
+            if (_disposed || !_popupVisible || sequence != _popupSequence) return;
+            if (_host.Visibility != Visibility.Visible) _host.Show();
+            ApplyPopupBounds(bounds);
+            // A move to a monitor with another DPI can schedule a WPF bounds update.
+            await _host.Dispatcher.InvokeAsync(() =>
+            {
+                if (!_disposed && _popupVisible && sequence == _popupSequence) ApplyPopupBounds(bounds);
+            }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+        }
+
+        private void ApplyPopupBounds(Rectangle bounds)
+        {
+            _host.MinWidth = 1;
+            _host.MinHeight = 1;
+            if (_hostHwnd == IntPtr.Zero) _hostHwnd = new WindowInteropHelper(_host).Handle;
+            SetWindowPos(_hostHwnd, HWND_TOPMOST, bounds.Left, bounds.Top,
+                Math.Max(1, bounds.Width), Math.Max(1, bounds.Height), SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
 
         private async Task ShowStatusPopupAsync(string message)
@@ -757,6 +1039,8 @@ namespace AlekrythaeCore
             GetCursorPos(out POINT pt);
             var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(pt.X, pt.Y));
             Rectangle wa = screen.WorkingArea;
+            width = Math.Min(width, wa.Width);
+            height = Math.Min(height, wa.Height);
             int x = Math.Min(pt.X + 18, wa.Right - width);
             int y = Math.Min(pt.Y + 18, wa.Bottom - height);
             x = Math.Max(wa.Left, x);
@@ -782,8 +1066,11 @@ namespace AlekrythaeCore
         {
             if (_disposed) return;
 
-            _popupVisible = false;
+            ++_flowSequence;
+            _selectionOverlay?.Cancel();
             _popupSequence++;
+            EndPopupDrag();
+            UnregisterHotKey(_hostHwnd, HOTKEY_ESCAPE);
             SetNoActivate(false);
             ApplyResizeChrome(_resizable);
 
@@ -791,30 +1078,35 @@ namespace AlekrythaeCore
                 _mainBounds = new Rect(_host.Left, _host.Top, 560, 430);
 
             _host.WindowState = WindowState.Normal;
+            _host.MinWidth = _minWidth;
+            _host.MinHeight = _minHeight;
             _host.Left = _mainBounds.Left;
             _host.Top = _mainBounds.Top;
             _host.Width = _mainBounds.Width;
             _host.Height = _mainBounds.Height;
 
             if (_host.Visibility != Visibility.Visible)
-                _host.Show();
+            {
+                bool activate = _host.ShowActivated;
+                _host.ShowActivated = false;
+                try { _host.Show(); }
+                finally { _host.ShowActivated = activate; }
+            }
 
             if (_hostHwnd == IntPtr.Zero)
                 _hostHwnd = new WindowInteropHelper(_host).Handle;
 
+            if (_mainWindowState == WindowState.Maximized) _host.WindowState = WindowState.Maximized;
             if (_hostHwnd != IntPtr.Zero)
             {
-                ShowWindow(_hostHwnd, SW_SHOWNOACTIVATE);
                 SetWindowPos(
                     _hostHwnd,
                     HWND_NOTOPMOST,
-                    (int)Math.Round(_mainBounds.Left),
-                    (int)Math.Round(_mainBounds.Top),
-                    Math.Max(1, (int)Math.Round(_mainBounds.Width)),
-                    Math.Max(1, (int)Math.Round(_mainBounds.Height)),
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             }
-
+            _popupVisible = false;
+            _popupPayload = null;
             _ = EmitNativeEventAsync(new { type = "main" });
         }
 
@@ -873,14 +1165,15 @@ namespace AlekrythaeCore
             };
         }
 
-        private static void SendCtrlC()
+        // False when Windows rejected the input; a later attempt cannot succeed either.
+        private static bool SendCtrlC()
         {
             INPUT[] inputs = new INPUT[4];
             inputs[0] = INPUT.Keyboard(0x11, 0);
             inputs[1] = INPUT.Keyboard(0x43, 0);
             inputs[2] = INPUT.Keyboard(0x43, 0x0002);
             inputs[3] = INPUT.Keyboard(0x11, 0x0002);
-            SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+            return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>()) == inputs.Length;
         }
 
         public void Dispose()
@@ -889,12 +1182,16 @@ namespace AlekrythaeCore
             SaveWindowBounds();
             _boundsSaveTimer.Stop();
             _disposed = true;
+            EndPopupDrag();
+            ++_flowSequence;
+            _selectionOverlay?.Cancel();
             _allowClose = true;
 
             try { _host.SourceInitialized -= OnSourceInitialized; } catch { }
             try { if (_source != null) _source.RemoveHook(WndProc); } catch { }
             try { if (_hostHwnd != IntPtr.Zero) UnregisterHotKey(_hostHwnd, HOTKEY_SELECTION); } catch { }
             try { if (_hostHwnd != IntPtr.Zero) UnregisterHotKey(_hostHwnd, HOTKEY_OCR); } catch { }
+            try { if (_hostHwnd != IntPtr.Zero) UnregisterHotKey(_hostHwnd, HOTKEY_ESCAPE); } catch { }
             _source = null;
         }
 
@@ -902,6 +1199,9 @@ namespace AlekrythaeCore
 
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT { public int X; public int Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct INPUT
@@ -915,8 +1215,26 @@ namespace AlekrythaeCore
             };
         }
 
+        // MOUSEINPUT is the largest member and sets the union's size. Without it INPUT is
+        // 32 bytes on x64 instead of 40, and SendInput rejects every call (error 87): no
+        // Ctrl+C reached any app, so Ctrl+Q always found the clipboard unchanged.
         [StructLayout(LayoutKind.Explicit)]
-        private struct INPUTUNION { [FieldOffset(0)] public KEYBDINPUT ki; }
+        private struct INPUTUNION
+        {
+            [FieldOffset(0)] public MOUSEINPUT mi;
+            [FieldOffset(0)] public KEYBDINPUT ki;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MOUSEINPUT
+        {
+            public int dx;
+            public int dy;
+            public uint mouseData;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct KEYBDINPUT
@@ -937,8 +1255,9 @@ namespace AlekrythaeCore
         [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
         [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT lpPoint);
-        [DllImport("user32.dll")] private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
-        [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+        [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
+        [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
         [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr", SetLastError = true)] private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
         [DllImport("user32.dll", EntryPoint = "GetWindowLong", SetLastError = true)] private static extern IntPtr GetWindowLong32(IntPtr hWnd, int nIndex);
@@ -981,6 +1300,7 @@ namespace AlekrythaeCore
                 AllowsTransparency = true;
                 ResizeMode = ResizeMode.NoResize;
                 ShowInTaskbar = false;
+                ShowActivated = false;
                 Topmost = true;
                 Background = System.Windows.Media.Brushes.Transparent;
                 Left = SystemParameters.VirtualScreenLeft;
@@ -1006,7 +1326,7 @@ namespace AlekrythaeCore
 
                 _hint = new TextBlock
                 {
-                    Text = "SPACE  ◇  TRANSLATE    ENTER  ◇  OK    ESC  ◇  CANCEL",
+                    Text = "SPACE / ENTER  ◇  TRANSLATE    ESC / RIGHT-CLICK  ◇  CANCEL",
                     Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(222, 231, 240)),
                     Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(228, 18, 23, 31)),
                     Padding = new Thickness(10, 5, 10, 5),
@@ -1031,8 +1351,12 @@ namespace AlekrythaeCore
                 _canvas.MouseLeftButtonDown += OnMouseDown;
                 _canvas.MouseMove += OnMouseMove;
                 _canvas.MouseLeftButtonUp += OnMouseUp;
+                // Escape hatch for this full-screen overlay if another app owns the Esc hotkey.
+                // Cancel on button-up so the click never reaches the window underneath.
+                _canvas.MouseRightButtonUp += (_, e) => { e.Handled = true; Complete(null); };
                 SourceInitialized += OnSourceInitialized;
-                Closed += (_, _) => CleanupNative();
+                Loaded += (_, _) => FitVirtualScreen();
+                Closed += (_, _) => { CleanupNative(); _tcs?.TrySetResult(null); _tcs = null; };
             }
 
             public Task<System.Drawing.Rectangle?> SelectAsync()
@@ -1040,6 +1364,15 @@ namespace AlekrythaeCore
                 _tcs = new TaskCompletionSource<System.Drawing.Rectangle?>();
                 Show();
                 return _tcs.Task;
+            }
+
+            public void Cancel() => Complete(null);
+
+            private void FitVirtualScreen()
+            {
+                var bounds = System.Windows.Forms.SystemInformation.VirtualScreen;
+                SetWindowPos(_hwnd, HWND_TOPMOST, bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW);
             }
 
             private void OnSourceInitialized(object? sender, EventArgs e)
@@ -1078,6 +1411,7 @@ namespace AlekrythaeCore
 
             private void OnMouseDown(object sender, MouseButtonEventArgs e)
             {
+                _selectedPixels = null;
                 _down = true;
                 _dragged = false;
                 _start = e.GetPosition(_canvas);
@@ -1192,8 +1526,10 @@ namespace AlekrythaeCore
                 EnumWindows((hwnd, lParam) =>
                 {
                     if (hwnd == overlay || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
-                    if (!GetWindowRect(hwnd, out RECT r)) return true;
+                    RECT r;
+                    if (DwmGetWindowAttribute(hwnd, 9, out r, Marshal.SizeOf<RECT>()) != 0 && !GetWindowRect(hwnd, out r)) return true;
                     var rect = System.Drawing.Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+                    rect = System.Drawing.Rectangle.Intersect(rect, System.Windows.Forms.SystemInformation.VirtualScreen);
                     if (rect.Width < 20 || rect.Height < 20) return true;
                     if (!rect.Contains(point)) return true;
                     found = rect;
@@ -1209,6 +1545,7 @@ namespace AlekrythaeCore
             [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
             [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
             [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+            [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT value, int size);
             [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
             [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
             [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
